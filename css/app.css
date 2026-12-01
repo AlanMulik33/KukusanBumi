@@ -161,3 +161,15 @@ html[data-theme="dark"] .toast{background:#f1f3f6;color:#1b2028}
 }
 @media(max-width:390px){.nav-item{padding:8px}.nav-item span{font-size:9px}.top-actions .btn{font-size:9px}.kpi strong{font-size:15px}.welcome{display:grid}.date-chip{justify-self:start}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+
+/* Riwayat: pagination konsisten, maksimal 20 baris per halaman */
+.history-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 18px 4px;border-top:1px solid var(--line,#e8eaf0);margin-top:4px}
+.pager-summary,.pager-total{font-size:12px;color:var(--muted,#858585)}
+.pager-controls{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.page-btn{min-width:34px;height:34px;padding:0 9px;border:1px solid var(--line,#e3e6ec);border-radius:9px;background:var(--card,#fff);color:var(--text,#252525);font:inherit;font-size:13px;cursor:pointer;transition:background .18s ease,border-color .18s ease,transform .18s ease}
+.page-btn:hover:not(:disabled){border-color:var(--primary,#f47b20);transform:translateY(-1px)}
+.page-btn.active{background:var(--primary,#f47b20);border-color:var(--primary,#f47b20);color:#fff;font-weight:700}
+.page-btn:disabled{opacity:.38;cursor:not-allowed}
+.pager-total{margin-left:6px}
+@media(max-width:640px){.history-pager{align-items:flex-start;flex-direction:column;padding:12px 12px 4px}.pager-controls{width:100%}.pager-total{margin-left:auto}}
