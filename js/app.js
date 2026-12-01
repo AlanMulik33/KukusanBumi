@@ -1,107 +1,105 @@
-import { $, $$, toast, readRangeFromControls, syncDateControls, isoToday, debounce } from './utils.js';
+import { $, $$, readRange, syncDateControls, isoToday, localDay, debounce, toast } from './util.js';
+import { supabase, loadAll, computeInsights } from './data.js';
 import {
-  supabase, fetchMaster, fetchPeriod, fetchStoreSettings
-} from './api.js';
-import {
-  renderAll, renderChartsForView, renderPaymentTransactions,
-  getPaymentState, setPaymentState, resetPaymentPage
-} from './views.js';
-import { openSessionReport } from './session-report.js';
-import { VIEWS } from './config.js';
-import { destroyAll as destroyAllCharts } from './charts.js';
+  renderHero, renderInsights, renderOverview, renderSales, renderProducts,
+  renderInventory, renderProduction, renderFinance, renderAccounting, renderPayments,
+  renderOperations, renderChartsForView, renderDonut, renderPaymentTable,
+  setPaymentFilter, resetPaymentPage, destroyAllCharts
+} from './render.js';
 
-// ---------- Application state ----------
-const state = {
-  owner: null,
-  range: { start: '', end: '' },
-  master: { products: [], combos: [], comboItems: [], packages: [] },
-  period: { sales: [], saleItems: [], movements: [], sessions: [], expenses: [], purchases: [] },
-  currentView: 'overview'
+const VIEWS = {
+  overview:   'Ringkasan',
+  sales:      'Analisis penjualan',
+  products:   'Produk & kategori',
+  inventory:  'Rekap stok',
+  production: 'Produksi combo',
+  finance:    'Biaya & belanja',
+  accounting: 'Akuntansi',
+  payments:   'Pembayaran',
+  operations: 'Operasional'
 };
 
-// Stale-request guard: abort older loads when a new one starts.
+const state = {
+  owner: null,
+  data: null,
+  view: 'overview'
+};
 let loadToken = 0;
 
-function setStatus(text, ok = false) {
-  const el = $('connectionStatus');
+function setStatus(text, kind = '') {
+  const el = $('status');
   if (!el) return;
   el.textContent = '● ' + text;
-  el.classList.toggle('is-ok', ok);
-  el.classList.toggle('is-error', !ok);
+  el.className = 'status' + (kind === 'ok' ? ' is-ok' : kind === 'error' ? ' is-error' : '');
 }
 
-function showAuth(message = '') {
-  $('authGate').classList.add('is-visible');
-  $('appShell').hidden = true;
-  $('authMessage').textContent = message;
+function showAuth(msg = '') {
+  $('auth').classList.add('is-open');
+  $('app').hidden = true;
+  $('authMsg').textContent = msg;
 }
 
 function showApp() {
-  $('authGate').classList.remove('is-visible');
-  $('appShell').hidden = false;
+  $('auth').classList.remove('is-open');
+  $('app').hidden = false;
 }
 
-// ---------- Data loading ----------
-async function loadAll() {
-  if (!state.owner) throw new Error('Sesi login tidak ditemukan.');
+// ---------- Load ----------
+async function loadData() {
+  if (!state.owner) throw new Error('Belum login');
   const token = ++loadToken;
+  const range = readRange();
 
-  const range = readRangeFromControls();
-  state.range = range;
+  setStatus('Memuat');
 
-  setStatus('MEMUAT DATA');
-  const [master, period, settings] = await Promise.all([
-    fetchMaster(state.owner.id),
-    fetchPeriod(state.owner.id, range),
-    fetchStoreSettings(state.owner.id)
-  ]);
-
-  if (token !== loadToken) return; // A newer load has started; drop results.
-
-  state.master = master;
-  state.period = period;
-
-  resetPaymentPage();
-  renderAll(state);
-  renderChartsForView(state.currentView, state);
-
-  const storeName = settings?.store_name || 'KukusanBumi';
-  $('footerStatus').textContent =
-    `Data owner: ${storeName} · diperbarui ${new Date().toLocaleString('id-ID')}`;
-
-  setStatus('TERHUBUNG', true);
-  $('connectionStatus').title = 'Terhubung. Data laporan dibaca dari akun owner.';
+  try {
+    const data = await loadAll(state.owner.id, range);
+    if (token !== loadToken) return;
+    state.data = data;
+    resetPaymentPage();
+    renderAll();
+    setStatus('Terhubung', 'ok');
+    $('footerStatus').textContent = `${data.settings?.store_name || 'KukusanBumi'} · ${new Date().toLocaleString('id-ID')}`;
+  } catch (err) {
+    setStatus('Gagal', 'error');
+    throw err;
+  }
 }
 
-// ---------- View switching ----------
-function showView(viewName) {
-  state.currentView = viewName;
+function renderAll() {
+  if (!state.data) return;
+  renderHero(state.data);
+  renderInsights(computeInsights(state.data.current, state.data.previous));
+  renderOverview(state.data);
+  renderSales(state.data);
+  renderProducts(state.data);
+  renderInventory(state.data);
+  renderProduction(state.data);
+  renderFinance(state.data);
+  renderAccounting(state.data);
+  renderPayments(state.data);
+  renderOperations(state.data);
+  renderChartsForView(state.view, state.data);
+}
 
-  $$('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === viewName));
-  $$('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + viewName));
-
-  const meta = VIEWS[viewName];
-  if (meta) {
-    $('pageTitle').textContent = meta[0];
-    $('crumbTitle').textContent = meta[0];
-    $('pageDesc').textContent = meta[1];
-  }
-
-  $('sidebar').classList.remove('open');
-  window.scrollTo(0, 0);
-
-  // Chart.js measures on visible canvases only; render on activation.
-  requestAnimationFrame(() => renderChartsForView(viewName, state));
+// ---------- Navigation ----------
+function showView(name) {
+  state.view = name;
+  $$('.rail__link[data-view]').forEach(b => b.classList.toggle('is-active', b.dataset.view === name));
+  $$('.view').forEach(v => v.classList.toggle('is-active', v.id === 'view-' + name));
+  $('crumbTitle').textContent = VIEWS[name] || name;
+  $('rail').classList.remove('is-open');
+  $('scroll').scrollTop = 0;
+  requestAnimationFrame(() => renderChartsForView(name, state.data));
 }
 
 // ---------- Auth ----------
-async function handleLogin(event) {
-  event.preventDefault();
+async function login(e) {
+  e.preventDefault();
   const btn = $('authSubmit');
-  const msg = $('authMessage');
-
+  const msg = $('authMsg');
   btn.disabled = true;
-  msg.textContent = 'Memeriksa akun…';
+  msg.textContent = 'Memeriksa…';
 
   try {
     const { data, error } = await supabase().auth.signInWithPassword({
@@ -109,34 +107,65 @@ async function handleLogin(event) {
       password: $('authPassword').value
     });
     if (error) throw error;
-
     state.owner = data.user;
     showApp();
-    await loadAll();
+    await loadData();
   } catch (err) {
-    console.error(err);
-    msg.textContent = 'Gagal masuk atau memuat laporan: ' + err.message;
+    msg.textContent = err.message;
     showAuth(msg.textContent);
   } finally {
     btn.disabled = false;
   }
 }
 
+// ---------- Theme ----------
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('kb-theme', theme);
+  if (state.data) {
+    destroyAllCharts();
+    requestAnimationFrame(() => renderChartsForView(state.view, state.data));
+  }
+}
+function initTheme() {
+  const saved = localStorage.getItem('kb-theme');
+  const sys = window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  applyTheme(saved || sys);
+}
+
+// ---------- Command palette ----------
+let cmdkItems = [];
+function openCmdk() {
+  $('cmdk').hidden = false;
+  $('cmdkInput').value = '';
+  $('cmdkInput').focus();
+  renderCmdk('');
+}
+function closeCmdk() {
+  $('cmdk').hidden = true;
+}
+function renderCmdk(q) {
+  cmdkItems = Object.entries(VIEWS)
+    .filter(([k, v]) => v.toLowerCase().includes(q.toLowerCase()));
+  const active = 0;
+  $('cmdkList').innerHTML = cmdkItems.map(([k, v], i) => `
+    <li class="cmdk__item ${i === active ? 'is-active' : ''}" data-view="${k}">${v}</li>
+  `).join('') || '<li class="cmdk__item">Tidak ada hasil</li>';
+}
+
 // ---------- Boot ----------
 async function boot() {
+  initTheme();
   $('anchorDate').value = isoToday();
   syncDateControls();
 
-  if (!window.supabase) {
-    showAuth('Konfigurasi Supabase tidak termuat.');
-    return;
-  }
+  if (!window.supabase) { showAuth('Supabase belum termuat.'); return; }
 
-  supabase().auth.onAuthStateChange((event) => {
-    if (event === 'SIGNED_OUT') {
+  supabase().auth.onAuthStateChange(ev => {
+    if (ev === 'SIGNED_OUT') {
       state.owner = null;
       destroyAllCharts();
-      showAuth('Sesi telah berakhir. Silakan masuk kembali.');
+      showAuth('Sesi berakhir.');
     }
   });
 
@@ -146,7 +175,7 @@ async function boot() {
     if (data.session) {
       state.owner = data.session.user;
       showApp();
-      await loadAll();
+      await loadData();
     } else {
       showAuth();
     }
@@ -155,96 +184,115 @@ async function boot() {
   }
 }
 
-// ---------- Wire up static events (all once) ----------
-$('authForm').addEventListener('submit', handleLogin);
-
-$('logoutBtn').addEventListener('click', async () => {
-  await supabase().auth.signOut();
-});
+// ---------- Wire events ----------
+$('authForm').addEventListener('submit', login);
+$('logoutBtn').addEventListener('click', () => supabase().auth.signOut());
 
 $('refreshBtn').addEventListener('click', async () => {
   const btn = $('refreshBtn');
   btn.disabled = true;
-  btn.textContent = 'Memuat…';
   try {
-    await loadAll();
-    btn.textContent = '✓ Diperbarui';
+    await loadData();
+    toast('Diperbarui', 'ok');
   } catch (err) {
-    setStatus('GAGAL MEMUAT');
-    $('connectionStatus').title = err.message;
-    toast('Gagal memuat data: ' + err.message, 'error');
-    btn.textContent = 'Coba lagi';
+    toast(err.message, 'error');
   } finally {
-    setTimeout(() => { btn.disabled = false; btn.textContent = '↻ Perbarui'; }, 1200);
+    btn.disabled = false;
   }
 });
 
 $('period').addEventListener('change', () => {
   syncDateControls();
-  if (state.owner) loadAll().catch(err => toast(err.message, 'error'));
+  if (state.owner) loadData().catch(err => toast(err.message, 'error'));
 });
-
 ['anchorDate', 'startDate', 'endDate'].forEach(id => {
   $(id).addEventListener('change', () => {
-    if (state.owner) loadAll().catch(err => toast(err.message, 'error'));
+    if (state.owner) loadData().catch(err => toast(err.message, 'error'));
   });
 });
 
-$$('.nav-link').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
-$$('[data-goto]').forEach(b => b.addEventListener('click', () => showView(b.dataset.goto)));
+$$('.rail__link[data-view]').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
+$('menuBtn').addEventListener('click', () => $('rail').classList.toggle('is-open'));
 
-$('menuBtn').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+$('themeBtn').addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  applyTheme(cur === 'dark' ? 'light' : 'dark');
+});
 
-// Payment table interactions (event delegation — bound once)
-$('paymentTxnRows').addEventListener('click', (event) => {
-  const btn = event.target.closest('.txn-detail-btn');
-  if (!btn) return;
-  const row = $('txn-detail-' + btn.dataset.sale);
+// Payment table
+$('paymentRows').addEventListener('click', e => {
+  const link = e.target.closest('[data-txn]');
+  if (!link) return;
+  const row = $('txn-' + link.dataset.txn);
   if (row) row.hidden = !row.hidden;
 });
 
-// Debounce search so fast typing doesn't re-render on every keystroke
-$('paymentSearch').addEventListener('input', debounce((e) => {
-  setPaymentState({ search: e.target.value.trim().toLowerCase() });
+$('paymentSearch').addEventListener('input', debounce(e => {
+  setPaymentFilter({ search: e.target.value.trim().toLowerCase() });
   resetPaymentPage();
-  renderPaymentTransactions(state);
+  renderPaymentTable(state.data);
 }, 220));
 
-$('paymentMethodFilter').addEventListener('change', (e) => {
-  setPaymentState({ method: e.target.value });
+$('paymentMethodFilter').addEventListener('change', e => {
+  setPaymentFilter({ method: e.target.value });
   resetPaymentPage();
-  renderPaymentTransactions(state);
+  renderPaymentTable(state.data);
 });
 
-$('paymentPagination').addEventListener('click', (e) => {
+$('paymentPager').addEventListener('click', e => {
   const btn = e.target.closest('[data-page]');
   if (!btn || btn.disabled) return;
-  setPaymentState({ page: Number(btn.dataset.page) || 1 });
-  renderPaymentTransactions(state);
+  setPaymentFilter({ page: Number(btn.dataset.page) });
+  renderPaymentTable(state.data);
 });
 
-// Session report buttons (delegated)
-$('operationsRows').addEventListener('click', (e) => {
-  const btn = e.target.closest('.session-report-btn');
-  if (btn) openSessionReport(btn.dataset.session, state);
-});
-
-$('closeSessionReport').addEventListener('click', () => $('sessionReportModal').close());
-$('printSessionReport').addEventListener('click', () => window.print());
-
-// Search inputs on other tables (simple client-side row filter)
+// Search tables
 ['productSearch', 'categorySearch', 'stockSearch'].forEach(id => {
   const input = $(id);
   if (!input) return;
-  input.addEventListener('input', debounce((e) => {
+  input.addEventListener('input', debounce(e => {
     const target = id === 'productSearch' ? 'salesRows'
                  : id === 'categorySearch' ? 'categoryRows'
                  : 'stockRows';
-    const query = e.target.value.toLowerCase();
+    const q = e.target.value.toLowerCase();
     $$('#' + target + ' tr').forEach(tr => {
-      tr.hidden = !!query && !tr.textContent.toLowerCase().includes(query);
+      tr.hidden = !!q && !tr.textContent.toLowerCase().includes(q);
     });
   }, 150));
+});
+
+// Session dialog
+$('closeSession').addEventListener('click', () => $('sessionDialog').close());
+$('printSession').addEventListener('click', () => window.print());
+
+// Command palette
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+    e.preventDefault();
+    $('cmdk').hidden ? openCmdk() : closeCmdk();
+  } else if (e.key === 'Escape') {
+    if (!$('cmdk').hidden) closeCmdk();
+  }
+});
+$('cmdk').addEventListener('click', e => {
+  if (e.target.id === 'cmdk') closeCmdk();
+});
+$('cmdkInput').addEventListener('input', e => renderCmdk(e.target.value));
+$('cmdkList').addEventListener('click', e => {
+  const item = e.target.closest('[data-view]');
+  if (!item) return;
+  showView(item.dataset.view);
+  closeCmdk();
+});
+
+// Session report from operations
+import('./session-report.js').catch(() => null).then(m => {
+  if (m?.openSessionReport) {
+    $('operationsRows').addEventListener('click', e => {
+      const btn = e.target.closest('[data-session]');
+      if (btn) m.openSessionReport(btn.dataset.session, state.data);
+    });
+  }
 });
 
 boot();
